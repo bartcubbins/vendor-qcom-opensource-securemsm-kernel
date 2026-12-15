@@ -9,6 +9,9 @@ load(
     "securemsm_modules_by_config",
 )
 load("//build/bazel_common_rules/dist:dist.bzl", "copy_to_dist_dir")
+load("//build:somc.bzl", "KERNEL", "SOMC_VARIANTS")
+
+_TEST_MODULES = ["seccam_test_driver", "hdcp2p2_test", "tornado_mod"]
 
 def _replace_formatting_codes(target, variant, s):
     kernel_build = "{}_{}".format(target, variant)
@@ -72,9 +75,9 @@ def define_target_variant_modules(target, variant, modules, extra_options = [], 
     target_local_defines = ["SMCINVOKE_TRACE_INCLUDE_PATH=../../../{}/smcinvoke/compat".format(native.package_name())]
 
     if arch == "arm":
-        headers = ["//msm-kernel:all_headers_arm"]
+        headers = [KERNEL + ":all_headers_arm"]
     else:
-        headers = ["//msm-kernel:all_headers"]
+        headers = [KERNEL + ":all_headers"]
 
     for config in extra_options:
         target_local_defines.append(config)
@@ -84,7 +87,7 @@ def define_target_variant_modules(target, variant, modules, extra_options = [], 
 
         ddk_module(
             name = rule_name,
-            kernel_build = "//msm-kernel:{}".format(kernel_build_variant),
+            kernel_build = "{}:{}".format(KERNEL, kernel_build_variant),
             srcs = module_srcs,
             out = "{}.ko".format(module["name"]),
             deps = headers + [_replace_formatting_codes(target, variant, dep) for dep in module["deps"]],
@@ -93,6 +96,14 @@ def define_target_variant_modules(target, variant, modules, extra_options = [], 
             copts = module["copts"],
         )
         module_rules.append(rule_name)
+
+    # All modules of the variant, e.g. for the ext_modules of the Sony
+    # kernels (msm-kernel/somc).
+    native.filegroup(
+        name = "{}_securemsm".format(kernel_build_variant),
+        srcs = module_rules,
+        visibility = ["//visibility:public"],
+    )
 
     copy_to_dist_dir(
         name = "{}_securemsm-kernel_dist".format(kernel_build_variant),
@@ -107,7 +118,7 @@ def define_target_variant_modules(target, variant, modules, extra_options = [], 
 
     kernel_modules_install(
         name = "{}_modules_install".format(kernel_build_variant),
-        kernel_build = "//msm-kernel:{}".format(kernel_build_variant),
+        kernel_build = "{}:{}".format(KERNEL, kernel_build_variant),
         kernel_modules = module_rules,
     )
 
@@ -117,3 +128,10 @@ def define_consolidate_gki_modules(target, modules, extra_options = [], config_o
     define_target_variant_modules(target, "perf", modules, extra_options, config_option, arch)
     define_target_variant_modules(target, "perf-defconfig", modules, extra_options, config_option, arch)
     define_target_variant_modules(target, "debug-defconfig", modules, extra_options, config_option, arch)
+    define_somc_modules(target, modules, extra_options, config_option, arch)
+
+# The Sony platforms of the target (//build:somc.bzl), without the test drivers.
+def define_somc_modules(target, modules, extra_options = [], config_option = None, arch = "arm64"):
+    for (t, v) in SOMC_VARIANTS:
+        if t == target:
+            define_target_variant_modules(t, v, [m for m in modules if m not in _TEST_MODULES], extra_options, config_option, arch)
